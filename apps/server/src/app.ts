@@ -2,7 +2,15 @@ import swagger from '@fastify/swagger';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { ServerConfig } from './config.js';
 
-export async function buildApp(config: ServerConfig): Promise<FastifyInstance> {
+export interface ReadinessChecks {
+  postgres?: () => Promise<boolean>;
+  redis?: () => Promise<boolean>;
+}
+
+export async function buildApp(
+  config: ServerConfig,
+  checks: ReadinessChecks = {},
+): Promise<FastifyInstance> {
   const app = Fastify({
     logger: {
       level: config.LOG_LEVEL,
@@ -29,6 +37,27 @@ export async function buildApp(config: ServerConfig): Promise<FastifyInstance> {
       version: config.APP_VERSION,
       uptimeSeconds: Math.floor(process.uptime()),
     };
+  });
+
+  app.get('/readyz', async (_req, reply) => {
+    const pgStatus = checks.postgres
+      ? (await checks.postgres())
+        ? 'ok'
+        : 'error'
+      : 'unconfigured';
+    const redisStatus = checks.redis ? ((await checks.redis()) ? 'ok' : 'error') : 'unconfigured';
+
+    const ready = pgStatus !== 'error' && redisStatus !== 'error';
+    const payload = {
+      status: ready ? 'ready' : 'not_ready',
+      service: 'dochub-server',
+      dependencies: {
+        postgres: pgStatus,
+        redis: redisStatus,
+      },
+    };
+
+    return reply.code(ready ? 200 : 503).send(payload);
   });
 
   app.get('/openapi.json', async () => {

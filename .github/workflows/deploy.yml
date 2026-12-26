@@ -22,6 +22,32 @@ jobs:
   verify:
     name: Pre-deploy Verification
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: dochub
+          POSTGRES_PASSWORD: dochub_ci_password
+          POSTGRES_DB: dochub
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dochub -d dochub"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://dochub:dochub_ci_password@127.0.0.1:5432/dochub
+      REDIS_URL: redis://127.0.0.1:6379
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -35,12 +61,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Lint, Typecheck, Test & Build
+      - name: Lint, Typecheck, Build, Migrate & Test
         run: |
           npm run lint
           npm run typecheck
-          npm run test
           npm run build
+          npm run db:migrate -w @dochub/server
+          npm run test
           docker compose --env-file .env.example config -q
 
   build-and-push:
