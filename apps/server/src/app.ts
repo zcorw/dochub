@@ -1,5 +1,6 @@
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
+import multipart from '@fastify/multipart';
 import swagger from '@fastify/swagger';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { Redis } from 'ioredis';
@@ -8,7 +9,14 @@ import { registerAuthRoutes } from './auth/routes.js';
 import { registerBindingRoutes } from './bindings/routes.js';
 import type { ServerConfig } from './config.js';
 import type { DatabaseHandle } from './db/client.js';
+import { registerEntriesRoutes } from './entries/routes.js';
+import { registerMediaRoutes } from './media/routes.js';
 import { registerPairingRoutes } from './pairing/routes.js';
+import { type NotionClient, NotionHttpClient } from './providers/notion-client.js';
+import { registerNotionRoutes } from './providers/routes.js';
+import type { StorageAdapter } from './storage/adapter.js';
+import { LocalDiskStorage } from './storage/local-disk.js';
+import type { OutboxQueueDispatcher } from './worker/bullmq-worker.js';
 
 export interface ReadinessChecks {
   postgres?: () => Promise<boolean>;
@@ -20,6 +28,9 @@ export interface AppRuntimeDeps {
   dbHandle?: DatabaseHandle;
   redis?: Redis;
   oidcProvider?: OidcProvider;
+  notionClient?: NotionClient;
+  storage?: StorageAdapter;
+  outboxQueue?: OutboxQueueDispatcher;
 }
 
 export async function buildApp(
@@ -42,6 +53,12 @@ export async function buildApp(
   await app.register(cors, {
     origin: [config.PORTAL_PUBLIC_URL],
     credentials: true,
+  });
+  await app.register(multipart, {
+    limits: {
+      files: 1,
+      fileSize: 20 * 1024 * 1024,
+    },
   });
 
   await app.register(swagger, {
@@ -92,6 +109,14 @@ export async function buildApp(
   });
 
   if (deps.dbHandle && deps.redis) {
+    const storage =
+      deps.storage ??
+      new LocalDiskStorage({
+        uploadDir: config.LOCAL_UPLOAD_DIR,
+        publicBaseUrl: config.MEDIA_PUBLIC_BASE_URL,
+      });
+    const notionClient = deps.notionClient ?? new NotionHttpClient();
+
     await registerAuthRoutes(app, {
       config,
       dbHandle: deps.dbHandle,
@@ -106,6 +131,22 @@ export async function buildApp(
     await registerBindingRoutes(app, {
       config,
       dbHandle: deps.dbHandle,
+    });
+    await registerNotionRoutes(app, {
+      config,
+      dbHandle: deps.dbHandle,
+      redis: deps.redis,
+      notionClient,
+    });
+    await registerMediaRoutes(app, {
+      config,
+      dbHandle: deps.dbHandle,
+      storage,
+    });
+    await registerEntriesRoutes(app, {
+      config,
+      dbHandle: deps.dbHandle,
+      outboxQueue: deps.outboxQueue,
     });
   }
 
