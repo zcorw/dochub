@@ -74,7 +74,7 @@ dump_diagnostics() {
   echo "========================================================================"
 }
 
-if ! wait_for_http "dochub-server" "http://127.0.0.1:${API_HOST_PORT}/healthz"; then
+if ! wait_for_http "dochub-server (readyz)" "http://127.0.0.1:${API_HOST_PORT}/readyz"; then
   dump_diagnostics
   exit 1
 fi

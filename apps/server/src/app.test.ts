@@ -25,6 +25,36 @@ describe('@dochub/server', () => {
     await app.close();
   });
 
+  it('reports 200 on GET /readyz when dependencies are healthy and 503 when degraded', async () => {
+    const config = loadServerConfig({ LOG_LEVEL: 'silent' });
+
+    const healthyApp = await buildApp(config, {
+      postgres: async () => true,
+      redis: async () => true,
+    });
+    const okRes = await healthyApp.inject({ method: 'GET', url: '/readyz' });
+    expect(okRes.statusCode).toBe(200);
+    expect(okRes.json()).toEqual({
+      status: 'ready',
+      service: 'dochub-server',
+      dependencies: { postgres: 'ok', redis: 'ok' },
+    });
+    await healthyApp.close();
+
+    const degradedApp = await buildApp(config, {
+      postgres: async () => false,
+      redis: async () => true,
+    });
+    const badRes = await degradedApp.inject({ method: 'GET', url: '/readyz' });
+    expect(badRes.statusCode).toBe(503);
+    expect(badRes.json()).toEqual({
+      status: 'not_ready',
+      service: 'dochub-server',
+      dependencies: { postgres: 'error', redis: 'ok' },
+    });
+    await degradedApp.close();
+  });
+
   it('serves OpenAPI 3.1 document at GET /openapi.json', async () => {
     const config = loadServerConfig({ LOG_LEVEL: 'silent' });
     const app = await buildApp(config);

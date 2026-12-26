@@ -26,6 +26,7 @@ RUN npm ci --omit=dev -w @dochub/canonical-ast -w @dochub/server
 
 COPY --from=builder /app/packages/canonical-ast/dist packages/canonical-ast/dist
 COPY --from=builder /app/apps/server/dist apps/server/dist
+COPY --from=builder /app/apps/server/drizzle apps/server/drizzle
 
 RUN mkdir -p /app/uploads && chown -R node:node /app
 USER node

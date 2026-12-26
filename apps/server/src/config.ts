@@ -8,6 +8,13 @@ const ServerConfigSchema = z.object({
   STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
   LOCAL_UPLOAD_DIR: z.string().default('/app/uploads'),
   APP_VERSION: z.string().default('0.1.0'),
+  DATABASE_URL: z.string().min(1).optional(),
+  REDIS_URL: z.string().min(1).optional(),
+  TOKEN_ENCRYPTION_KEY: z
+    .string()
+    .regex(/^[0-9a-fA-F]{64}$/, 'TOKEN_ENCRYPTION_KEY must be a 64-character hex string')
+    .optional(),
+  RLS_ROLE: z.string().default('dochub_rls_user'),
 });
 
 export type ServerConfig = z.infer<typeof ServerConfigSchema>;

@@ -1,11 +1,20 @@
 import { buildApp } from './app.js';
 import { loadServerConfig } from './config.js';
+import { checkPostgresHealth, createDatabase } from './db/client.js';
+import { runMigrations } from './db/migrate.js';
+import { checkRedisHealth, createRedis } from './redis/client.js';
 
 async function main() {
   const config = loadServerConfig();
 
+  const dbHandle = config.DATABASE_URL ? createDatabase(config.DATABASE_URL) : undefined;
+  const redisHandle = config.REDIS_URL ? createRedis(config.REDIS_URL) : undefined;
+
+  if (dbHandle) {
+    await runMigrations(dbHandle.pool);
+  }
+
   if (config.RUN_MODE === 'worker') {
-    // Dedicated worker mode reserved for future horizontal scaling (Issue #4)
     console.log(
       JSON.stringify({
         level: 'info',
@@ -16,11 +25,16 @@ async function main() {
     return;
   }
 
-  const app = await buildApp(config);
+  const app = await buildApp(config, {
+    postgres: dbHandle ? () => checkPostgresHealth(dbHandle.pool) : undefined,
+    redis: redisHandle ? () => checkRedisHealth(redisHandle.client) : undefined,
+  });
 
   const shutdown = async (signal: string) => {
     app.log.info({ signal }, 'Shutting down dochub-server');
     await app.close();
+    if (redisHandle) await redisHandle.close();
+    if (dbHandle) await dbHandle.close();
     process.exit(0);
   };
 
