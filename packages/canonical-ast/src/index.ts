@@ -80,3 +80,11 @@ export function extractAssetIds(blocks: readonly CanonicalBlock[]): string[] {
   }
   return Array.from(ids);
 }
+
+export {
+  type ConvertEntryToNotionOptions,
+  type NotionBlockPayload,
+  type NotionRichText,
+  convertEntryToNotionBlocks,
+  toNotionRichText,
+} from './notion.js';
