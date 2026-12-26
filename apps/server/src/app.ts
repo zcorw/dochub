@@ -1,20 +1,47 @@
+import cookie from '@fastify/cookie';
+import cors from '@fastify/cors';
 import swagger from '@fastify/swagger';
 import Fastify, { type FastifyInstance } from 'fastify';
+import type { Redis } from 'ioredis';
+import type { OidcProvider } from './auth/pocket-id.js';
+import { registerAuthRoutes } from './auth/routes.js';
+import { registerBindingRoutes } from './bindings/routes.js';
 import type { ServerConfig } from './config.js';
+import type { DatabaseHandle } from './db/client.js';
+import { registerPairingRoutes } from './pairing/routes.js';
 
 export interface ReadinessChecks {
   postgres?: () => Promise<boolean>;
   redis?: () => Promise<boolean>;
 }
 
+export interface AppRuntimeDeps {
+  checks?: ReadinessChecks;
+  dbHandle?: DatabaseHandle;
+  redis?: Redis;
+  oidcProvider?: OidcProvider;
+}
+
 export async function buildApp(
   config: ServerConfig,
-  checks: ReadinessChecks = {},
+  depsOrChecks: AppRuntimeDeps | ReadinessChecks = {},
 ): Promise<FastifyInstance> {
+  const deps: AppRuntimeDeps = isReadinessChecks(depsOrChecks)
+    ? { checks: depsOrChecks }
+    : (depsOrChecks as AppRuntimeDeps);
+
+  const checks = deps.checks ?? {};
+
   const app = Fastify({
     logger: {
       level: config.LOG_LEVEL,
     },
+  });
+
+  await app.register(cookie);
+  await app.register(cors, {
+    origin: [config.PORTAL_PUBLIC_URL],
+    credentials: true,
   });
 
   await app.register(swagger, {
@@ -64,5 +91,30 @@ export async function buildApp(
     return app.swagger();
   });
 
+  if (deps.dbHandle && deps.redis) {
+    await registerAuthRoutes(app, {
+      config,
+      dbHandle: deps.dbHandle,
+      redis: deps.redis,
+      oidcProvider: deps.oidcProvider,
+    });
+    await registerPairingRoutes(app, {
+      config,
+      dbHandle: deps.dbHandle,
+      redis: deps.redis,
+    });
+    await registerBindingRoutes(app, {
+      config,
+      dbHandle: deps.dbHandle,
+    });
+  }
+
   return app;
+}
+
+function isReadinessChecks(val: AppRuntimeDeps | ReadinessChecks): val is ReadinessChecks {
+  return (
+    typeof (val as ReadinessChecks).postgres === 'function' ||
+    typeof (val as ReadinessChecks).redis === 'function'
+  );
 }

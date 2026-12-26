@@ -1,4 +1,5 @@
 import { buildApp } from './app.js';
+import { PocketIdOidcProvider } from './auth/pocket-id.js';
 import { loadServerConfig } from './config.js';
 import { checkPostgresHealth, createDatabase } from './db/client.js';
 import { runMigrations } from './db/migrate.js';
@@ -25,9 +26,23 @@ async function main() {
     return;
   }
 
+  const oidcProvider =
+    config.POCKET_ID_ISSUER_URL && config.POCKET_ID_CLIENT_ID && config.POCKET_ID_CLIENT_SECRET
+      ? new PocketIdOidcProvider({
+          issuerUrl: config.POCKET_ID_ISSUER_URL,
+          clientId: config.POCKET_ID_CLIENT_ID,
+          clientSecret: config.POCKET_ID_CLIENT_SECRET,
+        })
+      : undefined;
+
   const app = await buildApp(config, {
-    postgres: dbHandle ? () => checkPostgresHealth(dbHandle.pool) : undefined,
-    redis: redisHandle ? () => checkRedisHealth(redisHandle.client) : undefined,
+    checks: {
+      postgres: dbHandle ? () => checkPostgresHealth(dbHandle.pool) : undefined,
+      redis: redisHandle ? () => checkRedisHealth(redisHandle.client) : undefined,
+    },
+    dbHandle,
+    redis: redisHandle?.client,
+    oidcProvider,
   });
 
   const shutdown = async (signal: string) => {
