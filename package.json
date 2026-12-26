@@ -1,0 +1,26 @@
+{
+  "name": "dochub-monorepo",
+  "private": true,
+  "version": "0.1.0",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w @dochub/canonical-ast && npm run build -w @dochub/sdk && npm run build -w @dochub/server && npm run build -w @dochub/portal",
+    "typecheck": "npm run typecheck -w @dochub/canonical-ast && npm run typecheck -w @dochub/sdk && npm run typecheck -w @dochub/server && npm run typecheck -w @dochub/portal",
+    "lint": "biome check packages apps",
+    "lint:fix": "biome check --write packages apps",
+    "test": "npm run test -w @dochub/canonical-ast && npm run test -w @dochub/sdk && npm run test -w @dochub/server"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^1.9.4",
+    "@types/node": "^22.13.10",
+    "tsup": "^8.4.0",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
+  }
+}

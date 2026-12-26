@@ -1,0 +1,162 @@
+name: Deploy to VPS
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Optional image tag to deploy/rollback (defaults to sha-<short>)"
+        required: false
+        type: string
+
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  verify:
+    name: Pre-deploy Verification
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint, Typecheck, Test & Build
+        run: |
+          npm run lint
+          npm run typecheck
+          npm run test
+          npm run build
+          docker compose --env-file .env.example config -q
+
+  build-and-push:
+    name: Build & Push GHCR Images
+    needs: verify
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compute image tag
+        id: meta
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          TAG="${{ github.event.inputs.image_tag }}"
+          if [ -z "${TAG}" ]; then
+            TAG="sha-${SHORT_SHA}"
+          fi
+          echo "image_tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "repo_lower=$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')" >> "${GITHUB_OUTPUT}"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push dochub-server
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/server/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/${{ steps.meta.outputs.repo_lower }}-server:${{ steps.meta.outputs.image_tag }}
+            ghcr.io/${{ steps.meta.outputs.repo_lower }}-server:latest
+          cache-from: type=gha,scope=server
+          cache-to: type=gha,mode=max,scope=server
+
+      - name: Build and push dochub-portal
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/portal/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/${{ steps.meta.outputs.repo_lower }}-portal:${{ steps.meta.outputs.image_tag }}
+            ghcr.io/${{ steps.meta.outputs.repo_lower }}-portal:latest
+          cache-from: type=gha,scope=portal
+          cache-to: type=gha,mode=max,scope=portal
+
+  deploy-vps:
+    name: Deploy to Overseas VPS & Healthcheck
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    env:
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+      VPS_USER: ${{ secrets.VPS_USER }}
+      VPS_PORT: ${{ secrets.VPS_PORT }}
+      VPS_DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
+      VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+      GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
+      IMAGE_TAG: ${{ needs.build-and-push.outputs.image_tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check VPS deployment secrets
+        id: secrets_check
+        run: |
+          if [ -z "${VPS_HOST}" ] || [ -z "${VPS_USER}" ] || [ -z "${VPS_SSH_KEY}" ] || [ -z "${VPS_DEPLOY_PATH}" ]; then
+            echo "configured=false" >> "${GITHUB_OUTPUT}"
+            echo "::notice::VPS SSH secrets are not configured yet. GHCR images (${IMAGE_TAG}) were built and pushed; skipping remote VPS deploy."
+            {
+              echo "### VPS Auto-Deploy Pending Secrets Configuration"
+              echo ""
+              echo "GHCR images for \`${IMAGE_TAG}\` were built and pushed successfully."
+              echo "Configure the following repository secrets to enable automatic SSH deployment:"
+              echo "- \`VPS_HOST\`: VPS IP or domain"
+              echo "- \`VPS_USER\`: SSH username"
+              echo "- \`VPS_SSH_KEY\`: SSH private key"
+              echo "- \`VPS_DEPLOY_PATH\`: Target directory on VPS (e.g. \`/opt/dochub\`)"
+              echo "- \`VPS_PORT\` (optional, defaults to \`22\`)"
+            } >> "${GITHUB_STEP_SUMMARY}"
+          else
+            echo "configured=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Sync compose & deploy script and run remote deployment
+        if: steps.secrets_check.outputs.configured == 'true'
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "${VPS_SSH_KEY}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+
+          SSH_PORT="${VPS_PORT:-22}"
+          ssh-keyscan -p "${SSH_PORT}" -H "${VPS_HOST}" >> ~/.ssh/known_hosts 2>/dev/null
+
+          SSH_OPTS=(-i ~/.ssh/deploy_key -p "${SSH_PORT}" -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
+          SCP_OPTS=(-i ~/.ssh/deploy_key -P "${SSH_PORT}" -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
+
+          ssh "${SSH_OPTS[@]}" "${VPS_USER}@${VPS_HOST}" "mkdir -p '${VPS_DEPLOY_PATH}/deploy'"
+          scp "${SCP_OPTS[@]}" docker-compose.yml "${VPS_USER}@${VPS_HOST}:${VPS_DEPLOY_PATH}/docker-compose.yml"
+          scp "${SCP_OPTS[@]}" deploy/vps-deploy.sh "${VPS_USER}@${VPS_HOST}:${VPS_DEPLOY_PATH}/deploy/vps-deploy.sh"
+
+          if [ -n "${GHCR_READ_TOKEN}" ]; then
+            echo "${GHCR_READ_TOKEN}" | ssh "${SSH_OPTS[@]}" "${VPS_USER}@${VPS_HOST}" \
+              "docker login ghcr.io -u '${GITHUB_ACTOR}' --password-stdin"
+          fi
+
+          ssh "${SSH_OPTS[@]}" "${VPS_USER}@${VPS_HOST}" \
+            "chmod +x '${VPS_DEPLOY_PATH}/deploy/vps-deploy.sh' && '${VPS_DEPLOY_PATH}/deploy/vps-deploy.sh' '${VPS_DEPLOY_PATH}' '${IMAGE_TAG}'"
