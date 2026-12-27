@@ -40,8 +40,8 @@ export default function HomePage() {
             <div className="card">
               <h3>3. 管理 Rokid 项目</h3>
               <p className="muted">
-                创建或查看各 Rokid 项目的 <code>X-Project-Key</code>，配合 <code>@dochub/sdk</code>{' '}
-                快速接入。
+                创建或查看各 Rokid 项目的 <code>X-Project-Key</code>，配合{' '}
+                <code>@zcorw/dochub-sdk</code> 快速接入。
               </p>
               <Link href="/projects" className="btn btn-secondary">
                 项目管理

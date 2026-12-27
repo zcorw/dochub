@@ -1,19 +1,42 @@
 {
-  "name": "@dochub/sdk",
+  "name": "@zcorw/dochub-sdk",
   "version": "0.1.0",
-  "description": "JavaScript SDK with TypeScript type declarations for DocHub",
+  "description": "JavaScript SDK with TypeScript type declarations for DocHub (Rokid multi-project Notion & local document hub)",
+  "license": "MIT",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.mjs",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.mjs",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     }
   },
-  "files": ["dist"],
+  "files": ["dist", "README.md"],
+  "keywords": ["dochub", "rokid", "notion", "sdk", "notes", "typescript"],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zcorw/dochub.git",
+    "directory": "packages/sdk"
+  },
+  "homepage": "https://github.com/zcorw/dochub/tree/main/packages/sdk#readme",
+  "bugs": {
+    "url": "https://github.com/zcorw/dochub/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "scripts": {
     "build": "tsup",
     "typecheck": "tsc --noEmit",
