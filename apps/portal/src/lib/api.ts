@@ -40,6 +40,7 @@ export interface DeviceBindingItem {
   providerType: 'notion_oauth' | 'local_native';
   providerConnId: string | null;
   writeStrategy: 'append_to_page' | 'daily_subpage' | 'entry_as_page';
+  externalTargetType: 'page' | 'database';
   externalTargetId: string | null;
   externalTargetTitle: string | null;
   revokedAt: string | null;

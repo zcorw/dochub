@@ -1,4 +1,9 @@
-import type { NotionBlockPayload } from '@dochub/canonical-ast';
+import {
+  type DatabasePropertyDef,
+  type NotionBlockPayload,
+  buildNotionCreateDatabaseProperties,
+  toNotionRichText,
+} from '@dochub/canonical-ast';
 
 const NOTION_API_BASE = 'https://api.notion.com/v1';
 const NOTION_VERSION = '2022-06-28';
@@ -31,6 +36,13 @@ export interface NotionSearchItem {
   lastEditedTime?: string;
 }
 
+export interface NotionDatabaseSchemaInfo {
+  databaseId: string;
+  titlePropertyName: string;
+  properties: Record<string, string>;
+  archived: boolean;
+}
+
 export interface NotionClient {
   exchangeOAuthCode(params: {
     code: string;
@@ -40,6 +52,16 @@ export interface NotionClient {
   }): Promise<NotionOAuthTokenResponse>;
 
   searchTargets(accessToken: string, query?: string): Promise<NotionSearchItem[]>;
+
+  retrieveDatabase(accessToken: string, databaseId: string): Promise<NotionDatabaseSchemaInfo>;
+
+  createInlineDatabase(params: {
+    accessToken: string;
+    parentPageId: string;
+    title: string;
+    titleProperty?: string;
+    properties: readonly DatabasePropertyDef[];
+  }): Promise<NotionDatabaseSchemaInfo>;
 
   appendBlockChildren(
     accessToken: string,
@@ -52,6 +74,8 @@ export interface NotionClient {
     parentId: string;
     parentType: 'page_id' | 'database_id';
     title: string;
+    titlePropertyName?: string;
+    properties?: Record<string, unknown>;
     children?: NotionBlockPayload[];
   }): Promise<{ pageId: string }>;
 }
@@ -129,6 +153,61 @@ export class NotionHttpClient implements NotionClient {
     return items;
   }
 
+  async retrieveDatabase(
+    accessToken: string,
+    databaseId: string,
+  ): Promise<NotionDatabaseSchemaInfo> {
+    const res = await fetch(`${NOTION_API_BASE}/databases/${encodeURIComponent(databaseId)}`, {
+      method: 'GET',
+      headers: notionHeaders(accessToken),
+    });
+    if (!res.ok) {
+      await throwNotionError(res);
+    }
+
+    const data = (await res.json()) as {
+      id?: string;
+      archived?: boolean;
+      in_trash?: boolean;
+      properties?: Record<string, { type?: string }>;
+    };
+
+    return parseDatabaseSchemaInfo(data.id ?? databaseId, data);
+  }
+
+  async createInlineDatabase(params: {
+    accessToken: string;
+    parentPageId: string;
+    title: string;
+    titleProperty?: string;
+    properties: readonly DatabasePropertyDef[];
+  }): Promise<NotionDatabaseSchemaInfo> {
+    const titleProp = params.titleProperty?.trim() || 'Name';
+    const res = await fetch(`${NOTION_API_BASE}/databases`, {
+      method: 'POST',
+      headers: notionHeaders(params.accessToken),
+      body: JSON.stringify({
+        parent: { type: 'page_id', page_id: params.parentPageId },
+        is_inline: true,
+        title: toNotionRichText(params.title),
+        properties: buildNotionCreateDatabaseProperties(titleProp, params.properties),
+      }),
+    });
+
+    if (!res.ok) {
+      await throwNotionError(res);
+    }
+
+    const data = (await res.json()) as {
+      id: string;
+      archived?: boolean;
+      in_trash?: boolean;
+      properties?: Record<string, { type?: string }>;
+    };
+
+    return parseDatabaseSchemaInfo(data.id, data, titleProp);
+  }
+
   async appendBlockChildren(
     accessToken: string,
     blockId: string,
@@ -159,6 +238,8 @@ export class NotionHttpClient implements NotionClient {
     parentId: string;
     parentType: 'page_id' | 'database_id';
     title: string;
+    titlePropertyName?: string;
+    properties?: Record<string, unknown>;
     children?: NotionBlockPayload[];
   }): Promise<{ pageId: string }> {
     const initialChildren = params.children?.slice(0, 100) ?? [];
@@ -169,16 +250,19 @@ export class NotionHttpClient implements NotionClient {
         ? { database_id: params.parentId }
         : { page_id: params.parentId };
 
+    const titlePropKey = params.titlePropertyName ?? 'title';
+    const properties = params.properties ?? {
+      [titlePropKey]: {
+        title: toNotionRichText(params.title),
+      },
+    };
+
     const res = await fetch(`${NOTION_API_BASE}/pages`, {
       method: 'POST',
       headers: notionHeaders(params.accessToken),
       body: JSON.stringify({
         parent,
-        properties: {
-          title: {
-            title: [{ type: 'text', text: { content: params.title } }],
-          },
-        },
+        properties,
         ...(initialChildren.length > 0 ? { children: initialChildren } : {}),
       }),
     });
@@ -193,6 +277,35 @@ export class NotionHttpClient implements NotionClient {
     }
     return { pageId: data.id };
   }
+}
+
+function parseDatabaseSchemaInfo(
+  databaseId: string,
+  data: {
+    archived?: boolean;
+    in_trash?: boolean;
+    properties?: Record<string, { type?: string }>;
+  },
+  fallbackTitleProp = 'Name',
+): NotionDatabaseSchemaInfo {
+  const properties: Record<string, string> = {};
+  let titlePropertyName = fallbackTitleProp;
+
+  for (const [name, prop] of Object.entries(data.properties ?? {})) {
+    if (typeof prop?.type === 'string') {
+      properties[name] = prop.type;
+      if (prop.type === 'title') {
+        titlePropertyName = name;
+      }
+    }
+  }
+
+  return {
+    databaseId,
+    titlePropertyName,
+    properties,
+    archived: Boolean(data.archived || data.in_trash),
+  };
 }
 
 function notionHeaders(accessToken: string): Record<string, string> {

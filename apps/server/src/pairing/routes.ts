@@ -1,4 +1,8 @@
-import { ProviderTypeSchema, WriteStrategySchema } from '@dochub/canonical-ast';
+import {
+  ExternalTargetTypeSchema,
+  ProviderTypeSchema,
+  WriteStrategySchema,
+} from '@dochub/canonical-ast';
 import { and, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import type { Redis } from 'ioredis';
@@ -33,6 +37,7 @@ const PairingConfirmSchema = z.object({
   shortCode: z.string().min(4).max(32),
   providerType: ProviderTypeSchema,
   providerConnId: z.string().uuid().optional(),
+  externalTargetType: ExternalTargetTypeSchema.default('page'),
   externalTargetId: z.string().min(1).max(200).optional(),
   externalTargetTitle: z.string().min(1).max(200).optional(),
   writeStrategy: WriteStrategySchema.optional(),
@@ -348,6 +353,7 @@ export async function registerPairingRoutes(app: FastifyInstance, deps: PairingR
             refreshTokenHash: sha256Hex(refreshToken),
             providerType: data.providerType,
             writeStrategy,
+            externalTargetType: data.externalTargetType,
             externalTargetId: data.externalTargetId ?? null,
             externalTargetTitle: targetTitle,
           })
@@ -398,6 +404,7 @@ export async function registerPairingRoutes(app: FastifyInstance, deps: PairingR
       deviceName: binding.deviceName,
       providerType: binding.providerType,
       writeStrategy: binding.writeStrategy,
+      externalTargetType: binding.externalTargetType,
       externalTargetId: binding.externalTargetId,
       externalTargetTitle: binding.externalTargetTitle,
     });

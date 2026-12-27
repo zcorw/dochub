@@ -41,6 +41,20 @@ try {
       { type: 'paragraph', text: '语音速记正文' },
       { type: 'image', assetId: photo.assetId, caption: '现场拍照' },
     ],
+    // 可选：源无关结构化字段（1A 空白库自动跳过，1B 结构化库自动按列类型填充）
+    fields: {
+      分类: '硬件灵感',
+      记录日期: '2026-12-27',
+    },
+    // 可选：当用户绑定了空白页面且策略为 entry_as_page 时，自动初始化内联数据库
+    databaseSchema: {
+      title: '现场灵感库',
+      titleProperty: '标题',
+      properties: [
+        { name: '分类', type: 'select' },
+        { name: '记录日期', type: 'date' },
+      ],
+    },
   });
 } catch (err) {
   if (err instanceof DocHubError && err.isDeviceRevoked) {

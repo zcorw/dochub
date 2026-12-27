@@ -1,4 +1,4 @@
-import type { CanonicalBlock } from '@dochub/canonical-ast';
+import type { CanonicalBlock, DatabaseSchemaDef, EntryFields } from '@dochub/canonical-ast';
 import { integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 
 export const users = pgTable('users', {
@@ -79,6 +79,7 @@ export const deviceBindings = pgTable('device_bindings', {
   refreshTokenHash: text('refresh_token_hash').notNull(),
   providerType: text('provider_type').notNull(),
   writeStrategy: text('write_strategy').notNull().default('daily_subpage'),
+  externalTargetType: text('external_target_type').notNull().default('page'),
   externalTargetId: text('external_target_id'),
   externalTargetTitle: text('external_target_title'),
   runtimeCache: jsonb('runtime_cache').$type<Record<string, unknown>>().notNull().default({}),
@@ -102,6 +103,8 @@ export const noteEntries = pgTable(
     title: text('title'),
     blocks: jsonb('blocks').$type<CanonicalBlock[]>().notNull(),
     tags: jsonb('tags').$type<string[]>().notNull().default([]),
+    fields: jsonb('fields').$type<EntryFields>().notNull().default({}),
+    databaseSchema: jsonb('database_schema').$type<DatabaseSchemaDef | null>(),
     externalPageId: text('external_page_id'),
     syncStatus: text('sync_status').notNull().default('queued'),
     syncError: text('sync_error'),

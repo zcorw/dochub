@@ -100,6 +100,7 @@ function BindWizard({ apiBaseUrl }: { apiBaseUrl: string }) {
               shortCode: lookup.shortCode,
               providerType: 'notion_oauth' as const,
               providerConnId: selectedConnId,
+              externalTargetType: selectedPage?.object ?? 'page',
               externalTargetId: selectedPage?.id,
               externalTargetTitle: selectedPage?.title,
               writeStrategy,
@@ -107,6 +108,7 @@ function BindWizard({ apiBaseUrl }: { apiBaseUrl: string }) {
           : {
               shortCode: lookup.shortCode,
               providerType: 'local_native' as const,
+              externalTargetType: 'page' as const,
               externalTargetTitle: localTitle.trim() || '我的本地笔记',
               writeStrategy,
             };
@@ -246,13 +248,20 @@ function BindWizard({ apiBaseUrl }: { apiBaseUrl: string }) {
                           type="button"
                           className={`page-option ${selectedPage?.id === p.id ? 'selected' : ''}`}
                           style={{ width: '100%', textAlign: 'left' }}
-                          onClick={() => setSelectedPage(p)}
+                          onClick={() => {
+                            setSelectedPage(p);
+                            if (p.object === 'database') {
+                              setWriteStrategy('entry_as_page');
+                            }
+                          }}
                         >
-                          <span>
-                            <strong>{p.title}</strong>
-                            <span className="muted" style={{ marginLeft: 8 }}>
-                              ({p.object})
+                          <span className="row" style={{ gap: 8 }}>
+                            <span
+                              className={`pill ${p.object === 'database' ? 'pill-ok' : 'pill-warn'}`}
+                            >
+                              {p.object === 'database' ? '数据库 (Database)' : '页面 (Page)'}
                             </span>
+                            <strong>{p.title}</strong>
                           </span>
                           {selectedPage?.id === p.id && <span className="pill pill-ok">已选</span>}
                         </button>
@@ -288,8 +297,22 @@ function BindWizard({ apiBaseUrl }: { apiBaseUrl: string }) {
             >
               <option value="daily_subpage">按日自动建子页追加（推荐，防单页过长）</option>
               <option value="append_to_page">直接追加到选定文章末尾</option>
-              <option value="entry_as_page">每条图文笔记独立新建子页</option>
+              <option value="entry_as_page">每条图文笔记独立新建子页 / 数据库条目</option>
             </select>
+            {providerType === 'notion_oauth' && selectedPage?.object === 'database' && (
+              <p className="muted" style={{ marginTop: 6, marginBottom: 0 }}>
+                已选定 Notion 数据库：自动自适应 1A（空白库仅写标题与正文）与
+                1B（结构化库按同名列自动填充属性）。
+              </p>
+            )}
+            {providerType === 'notion_oauth' &&
+              selectedPage?.object === 'page' &&
+              writeStrategy === 'entry_as_page' && (
+                <p className="muted" style={{ marginTop: 6, marginBottom: 0 }}>
+                  提示：若接入的 Rokid 项目提供 <code>databaseSchema</code>
+                  ，首次写入将在该空白页内自动初始化内联数据库。
+                </p>
+              )}
           </div>
 
           <button
