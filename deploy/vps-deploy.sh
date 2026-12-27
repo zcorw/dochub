@@ -40,7 +40,19 @@ fi
 export IMAGE_TAG="${NEW_TAG}"
 
 echo "[deploy] Pulling images for tag=${IMAGE_TAG}..."
-docker compose pull dochub-server dochub-portal
+if [ "${USE_HOST_DOCKER_AUTH:-false}" = "true" ]; then
+  docker compose pull dochub-server dochub-portal
+else
+  # Isolate an empty DOCKER_CONFIG so stale/unrelated ghcr.io logins on a shared VPS
+  # never cause `denied: denied` when pulling public GHCR images.
+  TMP_DOCKER_CONFIG="$(mktemp -d)"
+  trap 'rm -rf "${TMP_DOCKER_CONFIG}"' EXIT
+  printf '{"auths":{}}\n' > "${TMP_DOCKER_CONFIG}/config.json"
+  if [ -d "${HOME}/.docker/cli-plugins" ]; then
+    ln -s "${HOME}/.docker/cli-plugins" "${TMP_DOCKER_CONFIG}/cli-plugins"
+  fi
+  DOCKER_CONFIG="${TMP_DOCKER_CONFIG}" docker compose pull dochub-server dochub-portal
+fi
 
 echo "[deploy] Applying containers..."
 docker compose up -d --remove-orphans
