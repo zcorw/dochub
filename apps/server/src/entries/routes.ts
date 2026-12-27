@@ -92,6 +92,8 @@ export async function registerEntriesRoutes(app: FastifyInstance, deps: EntriesR
             title: input.title ?? null,
             blocks: input.blocks,
             tags: input.tags ?? [],
+            fields: input.fields ?? {},
+            databaseSchema: input.databaseSchema ?? null,
             syncStatus: initialStatus,
             occurredAt: input.occurredAt ? new Date(input.occurredAt) : new Date(),
           })
@@ -189,6 +191,7 @@ export async function registerEntriesRoutes(app: FastifyInstance, deps: EntriesR
             title: noteEntries.title,
             blocks: noteEntries.blocks,
             tags: noteEntries.tags,
+            fields: noteEntries.fields,
             externalPageId: noteEntries.externalPageId,
             syncStatus: noteEntries.syncStatus,
             syncError: noteEntries.syncError,

@@ -1,4 +1,8 @@
-import { ProviderTypeSchema, WriteStrategySchema } from '@dochub/canonical-ast';
+import {
+  ExternalTargetTypeSchema,
+  ProviderTypeSchema,
+  WriteStrategySchema,
+} from '@dochub/canonical-ast';
 import { desc, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -12,6 +16,7 @@ const UpdateBindingSchema = z.object({
   deviceName: z.string().trim().min(1).max(100).optional(),
   providerType: ProviderTypeSchema.optional(),
   providerConnId: z.string().uuid().nullable().optional(),
+  externalTargetType: ExternalTargetTypeSchema.optional(),
   externalTargetId: z.string().min(1).max(200).nullable().optional(),
   externalTargetTitle: z.string().min(1).max(200).optional(),
   writeStrategy: WriteStrategySchema.optional(),
@@ -51,6 +56,7 @@ export async function registerBindingRoutes(app: FastifyInstance, deps: Bindings
             providerType: deviceBindings.providerType,
             providerConnId: deviceBindings.providerConnId,
             writeStrategy: deviceBindings.writeStrategy,
+            externalTargetType: deviceBindings.externalTargetType,
             externalTargetId: deviceBindings.externalTargetId,
             externalTargetTitle: deviceBindings.externalTargetTitle,
             revokedAt: deviceBindings.revokedAt,
@@ -125,9 +131,11 @@ export async function registerBindingRoutes(app: FastifyInstance, deps: Bindings
           }
         }
 
+        const nextTargetType = data.externalTargetType ?? existing.externalTargetType;
         const targetChanged =
           (data.externalTargetId !== undefined &&
             data.externalTargetId !== existing.externalTargetId) ||
+          nextTargetType !== existing.externalTargetType ||
           nextProviderType !== existing.providerType;
 
         const [row] = await txDb
@@ -136,13 +144,14 @@ export async function registerBindingRoutes(app: FastifyInstance, deps: Bindings
             deviceName: data.deviceName ?? existing.deviceName,
             providerType: nextProviderType,
             providerConnId: nextProviderConnId,
+            externalTargetType: nextTargetType,
             externalTargetId:
               data.externalTargetId !== undefined
                 ? data.externalTargetId
                 : existing.externalTargetId,
             externalTargetTitle: data.externalTargetTitle ?? existing.externalTargetTitle,
             writeStrategy: data.writeStrategy ?? existing.writeStrategy,
-            // Clear cached daily subpage mapping whenever target document changes
+            // Clear cached daily subpage / managed database / schema mapping whenever target changes
             runtimeCache: targetChanged ? {} : existing.runtimeCache,
             updatedAt: new Date(),
           })
@@ -177,6 +186,7 @@ export async function registerBindingRoutes(app: FastifyInstance, deps: Bindings
       providerType: updated.providerType,
       providerConnId: updated.providerConnId,
       writeStrategy: updated.writeStrategy,
+      externalTargetType: updated.externalTargetType,
       externalTargetId: updated.externalTargetId,
       externalTargetTitle: updated.externalTargetTitle,
       updatedAt: updated.updatedAt,

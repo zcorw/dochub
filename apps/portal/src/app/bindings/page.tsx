@@ -13,6 +13,7 @@ function BindingsManager() {
   const [bindings, setBindings] = useState<DeviceBindingItem[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
+  const [editTargetType, setEditTargetType] = useState<'page' | 'database'>('page');
   const [editTargetId, setEditTargetId] = useState('');
   const [editStrategy, setEditStrategy] = useState<
     'append_to_page' | 'daily_subpage' | 'entry_as_page'
@@ -38,6 +39,7 @@ function BindingsManager() {
   const startEdit = (b: DeviceBindingItem) => {
     setEditingId(b.id);
     setEditTitle(b.externalTargetTitle ?? '');
+    setEditTargetType(b.externalTargetType ?? 'page');
     setEditTargetId(b.externalTargetId ?? '');
     setEditStrategy(b.writeStrategy);
     setMessage(null);
@@ -52,6 +54,7 @@ function BindingsManager() {
         method: 'PATCH',
         body: JSON.stringify({
           externalTargetTitle: editTitle.trim() || undefined,
+          externalTargetType: editTargetType,
           externalTargetId: editTargetId.trim() || undefined,
           writeStrategy: editStrategy,
         }),
@@ -121,7 +124,8 @@ function BindingsManager() {
                   · {b.projectName} ({b.slotKey})
                 </span>
                 <div className="muted" style={{ marginTop: 4 }}>
-                  目标文章：<strong>{b.externalTargetTitle || '未命名'}</strong> · 源：
+                  目标：<strong>{b.externalTargetTitle || '未命名'}</strong> · 类型：
+                  <code>{b.externalTargetType === 'database' ? 'database' : 'page'}</code> · 源：
                   <code>{b.providerType}</code> · 策略：<code>{b.writeStrategy}</code>
                 </div>
               </div>
@@ -170,7 +174,7 @@ function BindingsManager() {
                     />
                   </div>
                   <div className="field">
-                    <label htmlFor={`target-${b.id}`}>目标 Page ID（Notion 模式）</label>
+                    <label htmlFor={`target-${b.id}`}>目标 Page / Database ID（Notion 模式）</label>
                     <input
                       id={`target-${b.id}`}
                       className="input"
@@ -179,22 +183,36 @@ function BindingsManager() {
                     />
                   </div>
                 </div>
-                <div className="field">
-                  <label htmlFor={`strategy-${b.id}`}>写入策略</label>
-                  <select
-                    id={`strategy-${b.id}`}
-                    className="select"
-                    value={editStrategy}
-                    onChange={(e) =>
-                      setEditStrategy(
-                        e.target.value as 'append_to_page' | 'daily_subpage' | 'entry_as_page',
-                      )
-                    }
-                  >
-                    <option value="daily_subpage">按日自动建子页</option>
-                    <option value="append_to_page">直接追加到目标文章</option>
-                    <option value="entry_as_page">每条独立成页</option>
-                  </select>
+                <div className="grid-2">
+                  <div className="field">
+                    <label htmlFor={`target-type-${b.id}`}>目标类型</label>
+                    <select
+                      id={`target-type-${b.id}`}
+                      className="select"
+                      value={editTargetType}
+                      onChange={(e) => setEditTargetType(e.target.value as 'page' | 'database')}
+                    >
+                      <option value="page">页面 (Page)</option>
+                      <option value="database">数据库 (Database)</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label htmlFor={`strategy-${b.id}`}>写入策略</label>
+                    <select
+                      id={`strategy-${b.id}`}
+                      className="select"
+                      value={editStrategy}
+                      onChange={(e) =>
+                        setEditStrategy(
+                          e.target.value as 'append_to_page' | 'daily_subpage' | 'entry_as_page',
+                        )
+                      }
+                    >
+                      <option value="daily_subpage">按日自动建子页</option>
+                      <option value="append_to_page">直接追加到目标文章</option>
+                      <option value="entry_as_page">每条独立成页 / 数据库条目</option>
+                    </select>
+                  </div>
                 </div>
                 <div className="row">
                   <button

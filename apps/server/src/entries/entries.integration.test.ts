@@ -36,7 +36,44 @@ describe.skipIf(!DATABASE_URL || !REDIS_URL)(
       })),
       searchTargets: vi.fn(async () => [
         { id: 'page_root_1', object: 'page', title: 'Rokid 每日灵感' },
+        { id: 'db_1a_blank', object: 'database', title: '空白数据库 1A' },
+        { id: 'db_1b_struct', object: 'database', title: '结构化摘录库 1B' },
       ]),
+      retrieveDatabase: vi.fn(async (_token, databaseId) => {
+        if (databaseId === 'db_1a_blank') {
+          return {
+            databaseId,
+            titlePropertyName: 'Name',
+            properties: { Name: 'title' },
+            archived: false,
+          };
+        }
+        return {
+          databaseId,
+          titlePropertyName: '出处',
+          properties: {
+            出处: 'title',
+            经文原文: 'rich_text',
+            书卷: 'select',
+            摘录日期: 'date',
+            标签: 'multi_select',
+          },
+          archived: false,
+        };
+      }),
+      createInlineDatabase: vi.fn(async ({ titleProperty, properties }) => {
+        const titleKey = titleProperty ?? 'Name';
+        const propMap: Record<string, string> = { [titleKey]: 'title' };
+        for (const p of properties) {
+          propMap[p.name] = p.type;
+        }
+        return {
+          databaseId: 'db_inline_auto_1',
+          titlePropertyName: titleKey,
+          properties: propMap,
+          archived: false,
+        };
+      }),
       appendBlockChildren: vi.fn(async () => ({ blockIds: ['blk_1'] })),
       createChildPage: vi.fn(async () => ({ pageId: 'page_daily_2026_12_26' })),
     };
@@ -86,6 +123,7 @@ describe.skipIf(!DATABASE_URL || !REDIS_URL)(
     });
 
     it('runs Notion OAuth, media upload, idempotent entry append, daily_subpage caching, 429 retry, and 401 reauth', async () => {
+      vi.clearAllMocks();
       const suffix = Date.now().toString(36);
       const [user] = await dbHandle.db
         .insert(users)
@@ -130,7 +168,7 @@ describe.skipIf(!DATABASE_URL || !REDIS_URL)(
       const connId = connsBody.connections[0]?.id;
       expect(connId).toBeTruthy();
 
-      // Search Notion pages
+      // Search Notion pages & databases
       const pagesRes = await app.inject({
         method: 'GET',
         url: `/v1/providers/notion/pages?connectionId=${connId}`,
@@ -138,7 +176,9 @@ describe.skipIf(!DATABASE_URL || !REDIS_URL)(
       });
       expect(pagesRes.statusCode).toBe(200);
       expect(pagesRes.json()).toMatchObject({
-        items: [{ id: 'page_root_1', title: 'Rokid 每日灵感' }],
+        items: expect.arrayContaining([
+          { id: 'page_root_1', object: 'page', title: 'Rokid 每日灵感' },
+        ]),
       });
 
       // 2. Pair a device bound to Notion with daily_subpage strategy
@@ -161,6 +201,7 @@ describe.skipIf(!DATABASE_URL || !REDIS_URL)(
           shortCode,
           providerType: 'notion_oauth',
           providerConnId: connId,
+          externalTargetType: 'page',
           externalTargetId: 'page_root_1',
           externalTargetTitle: 'Rokid 每日灵感',
           writeStrategy: 'daily_subpage',
@@ -332,6 +373,287 @@ describe.skipIf(!DATABASE_URL || !REDIS_URL)(
           .limit(1);
         expect(connRow?.status).toBe('reauth_required');
       }
+    });
+
+    it('supports 1A blank DB, 1B structured DB (with 400 schema-drift retry), and blank page inline DB auto-init + 404 rebuild', async () => {
+      vi.clearAllMocks();
+      const suffix = `db_${Date.now().toString(36)}`;
+      const [user] = await dbHandle.db
+        .insert(users)
+        .values({ pocketIdSub: `sub_${suffix}`, email: `${suffix}@example.test` })
+        .returning();
+      if (!user) throw new Error('User insert failed');
+
+      const webToken = await signWebSessionToken(
+        { sub: user.id, psub: user.pocketIdSub, groups: [] },
+        config.SESSION_SECRET,
+      );
+
+      // Authorize Notion for this test user
+      const oauthStart = await app.inject({
+        method: 'GET',
+        url: '/v1/providers/notion/oauth/start',
+        headers: { authorization: `Bearer ${webToken}` },
+      });
+      const state = new URL(oauthStart.headers.location ?? '').searchParams.get('state');
+      await app.inject({
+        method: 'GET',
+        url: `/v1/providers/notion/oauth/callback?code=code_db&state=${state}`,
+      });
+      const connsRes = await app.inject({
+        method: 'GET',
+        url: '/v1/providers/notion/connections',
+        headers: { authorization: `Bearer ${webToken}` },
+      });
+      const connId = (connsRes.json() as { connections: Array<{ id: string }> }).connections[0]?.id;
+      expect(connId).toBeTruthy();
+
+      const pairWithTarget = async (payload: {
+        deviceName: string;
+        externalTargetType: 'page' | 'database';
+        externalTargetId: string;
+        externalTargetTitle: string;
+        writeStrategy: 'entry_as_page' | 'daily_subpage' | 'append_to_page';
+      }) => {
+        const s = await app.inject({
+          method: 'POST',
+          url: '/v1/pairing/start',
+          headers: { 'x-project-key': 'rokid-demo-notes' },
+          payload: { deviceName: payload.deviceName },
+        });
+        const { shortCode, pollToken } = s.json() as { shortCode: string; pollToken: string };
+        const c = await app.inject({
+          method: 'POST',
+          url: '/v1/pairing/confirm',
+          headers: { authorization: `Bearer ${webToken}` },
+          payload: {
+            shortCode,
+            providerType: 'notion_oauth',
+            providerConnId: connId,
+            ...payload,
+          },
+        });
+        expect(c.statusCode).toBe(201);
+        const p = await app.inject({
+          method: 'POST',
+          url: '/v1/pairing/poll',
+          headers: { 'x-project-key': 'rokid-demo-notes' },
+          payload: { pollToken },
+        });
+        return p.json() as { accessToken: string; bindingId: string };
+      };
+
+      // --- Case 1A: Blank Notion Database (only Name column) ---
+      const dev1A = await pairWithTarget({
+        deviceName: 'Rokid 1A',
+        externalTargetType: 'database',
+        externalTargetId: 'db_1a_blank',
+        externalTargetTitle: '空白数据库 1A',
+        writeStrategy: 'entry_as_page',
+      });
+
+      const deviceMe1A = await app.inject({
+        method: 'GET',
+        url: '/v1/device/me',
+        headers: {
+          'x-project-key': 'rokid-demo-notes',
+          authorization: `Bearer ${dev1A.accessToken}`,
+        },
+      });
+      expect(deviceMe1A.json()).toMatchObject({ targetType: 'database', targetId: 'db_1a_blank' });
+
+      const entry1ARes = await app.inject({
+        method: 'POST',
+        url: '/v1/entries',
+        headers: {
+          'x-project-key': 'rokid-demo-notes',
+          authorization: `Bearer ${dev1A.accessToken}`,
+          'idempotency-key': `idem_1a_${suffix}`,
+        },
+        payload: {
+          title: '马太福音 6:33',
+          blocks: [{ type: 'quote', text: '[33] 你们要先求他的国和他的义。' }],
+          fields: { 书卷: '马太福音', 译本: '和合本' },
+        },
+      });
+      expect(entry1ARes.statusCode).toBe(202);
+      const job1A = (entry1ARes.json() as { outboxJobId: string }).outboxJobId;
+
+      const res1A = await processOutboxJob(job1A, {
+        config,
+        dbHandle,
+        notionClient: mockNotion,
+      });
+      expect(res1A.status).toBe('completed');
+      const call1A = vi.mocked(mockNotion.createChildPage).mock.calls.at(-1)?.[0];
+      expect(call1A?.parentType).toBe('database_id');
+      expect(call1A?.parentId).toBe('db_1a_blank');
+      expect(Object.keys(call1A?.properties ?? {})).toEqual(['Name']);
+
+      // --- Case 1B: Structured Notion Database (maps matching columns, skips missing, retries on 400 drift) ---
+      const dev1B = await pairWithTarget({
+        deviceName: 'Rokid 1B',
+        externalTargetType: 'database',
+        externalTargetId: 'db_1b_struct',
+        externalTargetTitle: '结构化摘录库 1B',
+        writeStrategy: 'entry_as_page',
+      });
+
+      const entry1BRes = await app.inject({
+        method: 'POST',
+        url: '/v1/entries',
+        headers: {
+          'x-project-key': 'rokid-demo-notes',
+          authorization: `Bearer ${dev1B.accessToken}`,
+          'idempotency-key': `idem_1b_1_${suffix}`,
+        },
+        payload: {
+          title: '马太福音 6:33–34',
+          blocks: [{ type: 'quote', text: '[33] 经文正文' }],
+          fields: {
+            书卷: '马太福音',
+            经文原文: '[33] 经文正文',
+            摘录日期: '2026-12-27',
+            标签: ['圣经摘录', '和合本'],
+            译本: '圣经（和合本）', // missing column in db_1b_struct -> skipped cleanly
+          },
+        },
+      });
+      const job1B1 = (entry1BRes.json() as { outboxJobId: string }).outboxJobId;
+      const res1B1 = await processOutboxJob(job1B1, { config, dbHandle, notionClient: mockNotion });
+      expect(res1B1.status).toBe('completed');
+      const call1B = vi.mocked(mockNotion.createChildPage).mock.calls.at(-1)?.[0];
+      expect(call1B?.properties).toMatchObject({
+        出处: { title: [{ type: 'text', text: { content: '马太福音 6:33–34' } }] },
+        书卷: { select: { name: '马太福音' } },
+        摘录日期: { date: { start: '2026-12-27' } },
+        标签: { multi_select: [{ name: '圣经摘录' }, { name: '和合本' }] },
+      });
+      expect(call1B?.properties?.译本).toBeUndefined();
+
+      // Second entry on 1B hits 400 due to cached schema drift -> refreshes schema once and succeeds
+      const entry1BRes2 = await app.inject({
+        method: 'POST',
+        url: '/v1/entries',
+        headers: {
+          'x-project-key': 'rokid-demo-notes',
+          authorization: `Bearer ${dev1B.accessToken}`,
+          'idempotency-key': `idem_1b_2_${suffix}`,
+        },
+        payload: {
+          title: '诗篇 23:1',
+          blocks: [{ type: 'quote', text: '耶和华是我的牧者' }],
+          fields: { 书卷: '诗篇' },
+        },
+      });
+      const job1B2 = (entry1BRes2.json() as { outboxJobId: string }).outboxJobId;
+      vi.mocked(mockNotion.createChildPage).mockRejectedValueOnce(
+        new NotionApiError('Schema mismatch', 400, 'validation_error'),
+      );
+      const retrieveCountBefore = vi.mocked(mockNotion.retrieveDatabase).mock.calls.length;
+      const res1B2 = await processOutboxJob(job1B2, { config, dbHandle, notionClient: mockNotion });
+      expect(res1B2.status).toBe('completed');
+      expect(vi.mocked(mockNotion.retrieveDatabase).mock.calls.length).toBe(
+        retrieveCountBefore + 1,
+      );
+
+      // --- Case Branch B: Blank Notion Page + entry_as_page + databaseSchema -> auto-init inline DB ---
+      const devInline = await pairWithTarget({
+        deviceName: 'Rokid Blank Page Auto Inline',
+        externalTargetType: 'page',
+        externalTargetId: 'page_blank_scripture',
+        externalTargetTitle: '我的空白摘录页',
+        writeStrategy: 'entry_as_page',
+      });
+
+      const scriptureSchema = {
+        title: '圣经摘录',
+        titleProperty: '出处',
+        properties: [
+          { name: '经文原文', type: 'rich_text' as const },
+          { name: '书卷', type: 'select' as const },
+          { name: '译本', type: 'select' as const },
+          { name: '摘录日期', type: 'date' as const },
+          { name: '标签', type: 'multi_select' as const },
+        ],
+      };
+
+      const inlineRes1 = await app.inject({
+        method: 'POST',
+        url: '/v1/entries',
+        headers: {
+          'x-project-key': 'rokid-demo-notes',
+          authorization: `Bearer ${devInline.accessToken}`,
+          'idempotency-key': `idem_inline_1_${suffix}`,
+        },
+        payload: {
+          title: '约翰福音 3:16',
+          blocks: [{ type: 'quote', text: '[16] 神爱世人...' }],
+          fields: { 书卷: '约翰福音', 译本: '圣经（和合本）', 摘录日期: '2026-12-27' },
+          databaseSchema: scriptureSchema,
+        },
+      });
+      const inlineJob1 = (inlineRes1.json() as { outboxJobId: string }).outboxJobId;
+      const inlineOut1 = await processOutboxJob(inlineJob1, {
+        config,
+        dbHandle,
+        notionClient: mockNotion,
+      });
+      expect(inlineOut1.status).toBe('completed');
+      expect(mockNotion.createInlineDatabase).toHaveBeenCalledTimes(1);
+
+      // Second write reuses cached managedDatabaseId without calling createInlineDatabase again!
+      const inlineRes2 = await app.inject({
+        method: 'POST',
+        url: '/v1/entries',
+        headers: {
+          'x-project-key': 'rokid-demo-notes',
+          authorization: `Bearer ${devInline.accessToken}`,
+          'idempotency-key': `idem_inline_2_${suffix}`,
+        },
+        payload: {
+          title: '罗马书 8:28',
+          blocks: [{ type: 'quote', text: '[28] 万事都互相效力...' }],
+          fields: { 书卷: '罗马书' },
+          databaseSchema: scriptureSchema,
+        },
+      });
+      const inlineJob2 = (inlineRes2.json() as { outboxJobId: string }).outboxJobId;
+      const inlineOut2 = await processOutboxJob(inlineJob2, {
+        config,
+        dbHandle,
+        notionClient: mockNotion,
+      });
+      expect(inlineOut2.status).toBe('completed');
+      expect(mockNotion.createInlineDatabase).toHaveBeenCalledTimes(1);
+
+      // Third write simulates user deleted/archived the inline DB (404) -> auto recreates inline DB!
+      const inlineRes3 = await app.inject({
+        method: 'POST',
+        url: '/v1/entries',
+        headers: {
+          'x-project-key': 'rokid-demo-notes',
+          authorization: `Bearer ${devInline.accessToken}`,
+          'idempotency-key': `idem_inline_3_${suffix}`,
+        },
+        payload: {
+          title: '腓立比书 4:13',
+          blocks: [{ type: 'quote', text: '[13] 我靠着那加给我力量的...' }],
+          fields: { 书卷: '腓立比书' },
+          databaseSchema: scriptureSchema,
+        },
+      });
+      const inlineJob3 = (inlineRes3.json() as { outboxJobId: string }).outboxJobId;
+      vi.mocked(mockNotion.createChildPage).mockRejectedValueOnce(
+        new NotionApiError('Could not find database', 404, 'object_not_found'),
+      );
+      const inlineOut3 = await processOutboxJob(inlineJob3, {
+        config,
+        dbHandle,
+        notionClient: mockNotion,
+      });
+      expect(inlineOut3.status).toBe('completed');
+      expect(mockNotion.createInlineDatabase).toHaveBeenCalledTimes(2);
     });
   },
 );

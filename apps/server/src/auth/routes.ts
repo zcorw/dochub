@@ -263,6 +263,7 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesD
       projectName: project?.name ?? null,
       providerType: ctx.binding.providerType,
       writeStrategy: ctx.binding.writeStrategy,
+      targetType: ctx.binding.externalTargetType,
       targetId: ctx.binding.externalTargetId,
       targetTitle: ctx.binding.externalTargetTitle,
     };

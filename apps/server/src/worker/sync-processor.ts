@@ -1,4 +1,11 @@
-import { convertEntryToNotionBlocks, extractAssetIds } from '@dochub/canonical-ast';
+import {
+  type DatabaseSchemaDef,
+  type EntryFields,
+  type NotionBlockPayload,
+  buildNotionDatabaseProperties,
+  convertEntryToNotionBlocks,
+  extractAssetIds,
+} from '@dochub/canonical-ast';
 import { eq, inArray } from 'drizzle-orm';
 import type { ServerConfig } from '../config.js';
 import { TokenCipher } from '../crypto/token-cipher.js';
@@ -11,7 +18,11 @@ import {
   userProviderConns,
   users,
 } from '../db/schema.js';
-import { NotionApiError, type NotionClient } from '../providers/notion-client.js';
+import {
+  NotionApiError,
+  type NotionClient,
+  type NotionDatabaseSchemaInfo,
+} from '../providers/notion-client.js';
 
 export class RetryableSyncError extends Error {
   readonly retryAfterMs: number;
@@ -33,6 +44,19 @@ export interface ProcessOutboxResult {
   status: 'completed' | 'failed' | 'skipped';
   externalPageId?: string;
   error?: string;
+}
+
+interface CachedDatabaseSchema {
+  titlePropertyName: string;
+  properties: Record<string, string>;
+  fetchedAt: string;
+}
+
+interface BindingRuntimeCache {
+  dailyPages?: Record<string, string>;
+  managedDatabaseId?: string;
+  databaseSchemaCache?: Record<string, CachedDatabaseSchema>;
+  [key: string]: unknown;
 }
 
 export async function processOutboxJob(
@@ -121,23 +145,66 @@ export async function processOutboxJob(
   }
 
   const accessToken = cipher.decrypt(conn.encryptedAccessToken);
+  const isDatabaseTarget = binding.externalTargetType === 'database';
+  const isInlineDbPage =
+    !isDatabaseTarget && binding.writeStrategy === 'entry_as_page' && Boolean(entry.databaseSchema);
+  const includeHeader =
+    !isDatabaseTarget && !isInlineDbPage && binding.writeStrategy !== 'entry_as_page';
+
   const notionBlocks = convertEntryToNotionBlocks({
     title: entry.title,
     occurredAt: entry.occurredAt,
     tags: entry.tags,
     blocks: entry.blocks,
     assetUrlMap,
-    includeHeader: binding.writeStrategy !== 'entry_as_page',
+    includeHeader,
   });
+
+  const pageTitle =
+    entry.title || `Rokid Note (${formatDateInTimezone(entry.occurredAt, owner?.timezone)})`;
+  let runtimeCache: BindingRuntimeCache = { ...(binding.runtimeCache as BindingRuntimeCache) };
+
+  const persistRuntimeCache = async (next: BindingRuntimeCache) => {
+    runtimeCache = next;
+    await dbHandle.db
+      .update(deviceBindings)
+      .set({ runtimeCache: next, updatedAt: new Date() })
+      .where(eq(deviceBindings.id, binding.id));
+  };
 
   try {
     let targetPageId = binding.externalTargetId;
 
-    if (binding.writeStrategy === 'append_to_page') {
+    if (isDatabaseTarget) {
+      // Branch A: Direct 1A/1B adaptive write to bound Notion Database
+      targetPageId = await writeEntryToDatabase({
+        notionClient,
+        accessToken,
+        databaseId: binding.externalTargetId,
+        pageTitle,
+        fields: entry.fields,
+        notionBlocks,
+        getRuntimeCache: () => runtimeCache,
+        persistRuntimeCache,
+      });
+    } else if (isInlineDbPage && entry.databaseSchema) {
+      // Branch B: Blank Notion Page + entry_as_page + databaseSchema -> auto-init inline Database
+      targetPageId = await writeEntryToManagedInlineDatabase({
+        notionClient,
+        accessToken,
+        parentPageId: binding.externalTargetId,
+        databaseSchema: entry.databaseSchema,
+        pageTitle,
+        fields: entry.fields,
+        notionBlocks,
+        getRuntimeCache: () => runtimeCache,
+        persistRuntimeCache,
+      });
+    } else if (binding.writeStrategy === 'append_to_page') {
+      // Branch C1: Direct append to bound Page
       await notionClient.appendBlockChildren(accessToken, binding.externalTargetId, notionBlocks);
     } else if (binding.writeStrategy === 'entry_as_page') {
-      const pageTitle =
-        entry.title || `Rokid Note (${formatDateInTimezone(entry.occurredAt, owner?.timezone)})`;
+      // Branch C2: Plain child page under bound Page (no databaseSchema)
       const created = await notionClient.createChildPage({
         accessToken,
         parentId: binding.externalTargetId,
@@ -147,10 +214,9 @@ export async function processOutboxJob(
       });
       targetPageId = created.pageId;
     } else {
-      // Default: daily_subpage — create/reuse YYYY-MM-DD subpage under bound target
+      // Branch C3 (default): daily_subpage — create/reuse YYYY-MM-DD subpage under bound target
       const dateStr = formatDateInTimezone(entry.occurredAt, owner?.timezone);
-      const cache = (binding.runtimeCache ?? {}) as { dailyPages?: Record<string, string> };
-      const dailyPages = { ...(cache.dailyPages ?? {}) };
+      const dailyPages = { ...(runtimeCache.dailyPages ?? {}) };
       let dailyPageId = dailyPages[dateStr];
 
       if (!dailyPageId) {
@@ -163,13 +229,7 @@ export async function processOutboxJob(
         });
         dailyPageId = created.pageId;
         dailyPages[dateStr] = dailyPageId;
-        await dbHandle.db
-          .update(deviceBindings)
-          .set({
-            runtimeCache: { ...cache, dailyPages },
-            updatedAt: new Date(),
-          })
-          .where(eq(deviceBindings.id, binding.id));
+        await persistRuntimeCache({ ...runtimeCache, dailyPages });
       } else {
         await notionClient.appendBlockChildren(accessToken, dailyPageId, notionBlocks);
       }
@@ -233,6 +293,191 @@ export async function processOutboxJob(
     await markPermanentFailure(dbHandle, job.id, entry.id, msg);
     return { status: 'failed', error: msg };
   }
+}
+
+interface WriteToDatabaseParams {
+  notionClient: NotionClient;
+  accessToken: string;
+  databaseId: string;
+  pageTitle: string;
+  fields: EntryFields;
+  notionBlocks: NotionBlockPayload[];
+  getRuntimeCache: () => BindingRuntimeCache;
+  persistRuntimeCache: (next: BindingRuntimeCache) => Promise<void>;
+}
+
+async function writeEntryToDatabase(params: WriteToDatabaseParams): Promise<string> {
+  const {
+    notionClient,
+    accessToken,
+    databaseId,
+    pageTitle,
+    fields,
+    notionBlocks,
+    getRuntimeCache,
+    persistRuntimeCache,
+  } = params;
+
+  const fetchAndCacheSchema = async (): Promise<CachedDatabaseSchema> => {
+    const info: NotionDatabaseSchemaInfo = await notionClient.retrieveDatabase(
+      accessToken,
+      databaseId,
+    );
+    if (info.archived) {
+      throw new NotionApiError('Target Notion database is archived', 404, 'object_not_found');
+    }
+    const cached: CachedDatabaseSchema = {
+      titlePropertyName: info.titlePropertyName,
+      properties: info.properties,
+      fetchedAt: new Date().toISOString(),
+    };
+    const current = getRuntimeCache();
+    await persistRuntimeCache({
+      ...current,
+      databaseSchemaCache: {
+        ...(current.databaseSchemaCache ?? {}),
+        [databaseId]: cached,
+      },
+    });
+    return cached;
+  };
+
+  const existingCached = getRuntimeCache().databaseSchemaCache?.[databaseId];
+  let usedCache = Boolean(existingCached);
+  let schema = existingCached ?? (await fetchAndCacheSchema());
+
+  const createRow = async (activeSchema: CachedDatabaseSchema) => {
+    const properties = buildNotionDatabaseProperties({
+      title: pageTitle,
+      titlePropertyName: activeSchema.titlePropertyName,
+      schemaProperties: activeSchema.properties,
+      fields,
+    });
+    return notionClient.createChildPage({
+      accessToken,
+      parentId: databaseId,
+      parentType: 'database_id',
+      title: pageTitle,
+      titlePropertyName: activeSchema.titlePropertyName,
+      properties,
+      children: notionBlocks,
+    });
+  };
+
+  try {
+    const created = await createRow(schema);
+    return created.pageId;
+  } catch (err) {
+    // If cached schema drifted (e.g. user renamed/removed a column -> 400), refresh once and retry
+    if (err instanceof NotionApiError && err.status === 400 && usedCache) {
+      usedCache = false;
+      schema = await fetchAndCacheSchema();
+      const retried = await createRow(schema);
+      return retried.pageId;
+    }
+    throw err;
+  }
+}
+
+async function writeEntryToManagedInlineDatabase(params: {
+  notionClient: NotionClient;
+  accessToken: string;
+  parentPageId: string;
+  databaseSchema: DatabaseSchemaDef;
+  pageTitle: string;
+  fields: EntryFields;
+  notionBlocks: NotionBlockPayload[];
+  getRuntimeCache: () => BindingRuntimeCache;
+  persistRuntimeCache: (next: BindingRuntimeCache) => Promise<void>;
+}): Promise<string> {
+  const {
+    notionClient,
+    accessToken,
+    parentPageId,
+    databaseSchema,
+    pageTitle,
+    fields,
+    notionBlocks,
+    getRuntimeCache,
+    persistRuntimeCache,
+  } = params;
+
+  const initInlineDb = async (): Promise<string> => {
+    const createdDb = await notionClient.createInlineDatabase({
+      accessToken,
+      parentPageId,
+      title: databaseSchema.title,
+      titleProperty: databaseSchema.titleProperty,
+      properties: databaseSchema.properties,
+    });
+    const current = getRuntimeCache();
+    await persistRuntimeCache({
+      ...current,
+      managedDatabaseId: createdDb.databaseId,
+      databaseSchemaCache: {
+        ...(current.databaseSchemaCache ?? {}),
+        [createdDb.databaseId]: {
+          titlePropertyName: createdDb.titlePropertyName,
+          properties: createdDb.properties,
+          fetchedAt: new Date().toISOString(),
+        },
+      },
+    });
+    return createdDb.databaseId;
+  };
+
+  let hadExistingManagedDb = Boolean(getRuntimeCache().managedDatabaseId);
+  let databaseId = getRuntimeCache().managedDatabaseId ?? (await initInlineDb());
+
+  try {
+    return await writeEntryToDatabase({
+      notionClient,
+      accessToken,
+      databaseId,
+      pageTitle,
+      fields,
+      notionBlocks,
+      getRuntimeCache,
+      persistRuntimeCache,
+    });
+  } catch (err) {
+    // If the user deleted or archived the managed inline DB, clear cache, recreate once, and write
+    if (
+      err instanceof NotionApiError &&
+      isDatabaseDeletedOrArchivedError(err) &&
+      hadExistingManagedDb
+    ) {
+      hadExistingManagedDb = false;
+      const current = getRuntimeCache();
+      const nextSchemaCache = { ...(current.databaseSchemaCache ?? {}) };
+      delete nextSchemaCache[databaseId];
+      await persistRuntimeCache({
+        ...current,
+        managedDatabaseId: undefined,
+        databaseSchemaCache: nextSchemaCache,
+      });
+
+      databaseId = await initInlineDb();
+      return writeEntryToDatabase({
+        notionClient,
+        accessToken,
+        databaseId,
+        pageTitle,
+        fields,
+        notionBlocks,
+        getRuntimeCache,
+        persistRuntimeCache,
+      });
+    }
+    throw err;
+  }
+}
+
+function isDatabaseDeletedOrArchivedError(err: NotionApiError): boolean {
+  if (err.status === 404 || err.code === 'object_not_found') {
+    return true;
+  }
+  return err.status === 400 && /archived|in_trash|trash/i.test(err.message);
 }
 
 async function markPermanentFailure(

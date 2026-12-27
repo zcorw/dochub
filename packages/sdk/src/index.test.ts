@@ -79,11 +79,28 @@ describe('@zcorw/dochub-sdk', () => {
         { type: 'paragraph', text: 'hello rokid' },
         { type: 'image', assetId: media.assetId },
       ],
+      fields: {
+        分类: '灵感',
+        日期: '2026-12-27',
+        标签: ['rokid'],
+      },
+      databaseSchema: {
+        title: '灵感库',
+        titleProperty: '标题',
+        properties: [
+          { name: '分类', type: 'select' },
+          { name: '日期', type: 'date' },
+          { name: '标签', type: 'multi_select' },
+        ],
+      },
     });
     expect(entry).toEqual({ entryId: 'ent_1', syncStatus: 'queued' });
     const [, appendInit] = mockFetch.mock.calls[1] ?? [];
     const headers = appendInit?.headers as Record<string, string>;
     expect(headers['Idempotency-Key']).toBeTruthy();
+    const sentPayload = JSON.parse(String(appendInit?.body)) as Record<string, unknown>;
+    expect(sentPayload.fields).toEqual({ 分类: '灵感', 日期: '2026-12-27', 标签: ['rokid'] });
+    expect(sentPayload.databaseSchema).toMatchObject({ title: '灵感库', titleProperty: '标题' });
   });
 
   it('automatically refreshes expired access token on 401 and retries request transparently', async () => {

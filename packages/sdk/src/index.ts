@@ -8,6 +8,31 @@ export type CanonicalBlock =
   | { type: 'code'; code: string; language?: string }
   | { type: 'divider' };
 
+export type ExternalTargetType = 'page' | 'database';
+
+export type DatabasePropertyType =
+  | 'rich_text'
+  | 'select'
+  | 'multi_select'
+  | 'date'
+  | 'number'
+  | 'checkbox'
+  | 'url';
+
+export interface DatabasePropertyDef {
+  name: string;
+  type: DatabasePropertyType;
+}
+
+export interface DatabaseSchemaDef {
+  title: string;
+  titleProperty?: string;
+  properties: DatabasePropertyDef[];
+}
+
+export type EntryFieldValue = string | number | boolean | string[];
+export type EntryFields = Record<string, EntryFieldValue>;
+
 export interface TokenPair {
   accessToken: string;
   refreshToken: string;
@@ -38,6 +63,7 @@ export interface DeviceInfoResponse {
   projectName: string | null;
   providerType: 'notion_oauth' | 'local_native';
   writeStrategy: 'append_to_page' | 'daily_subpage' | 'entry_as_page';
+  targetType: ExternalTargetType;
   targetId: string | null;
   targetTitle: string | null;
 }
@@ -93,6 +119,8 @@ export interface AppendEntryInput {
   tags?: string[];
   slotKey?: string;
   blocks: CanonicalBlock[];
+  fields?: EntryFields;
+  databaseSchema?: DatabaseSchemaDef;
 }
 
 export interface AppendEntryResult {
@@ -107,6 +135,7 @@ export interface EntryRecord {
   title: string | null;
   blocks: CanonicalBlock[];
   tags: string[];
+  fields?: EntryFields;
   externalPageId: string | null;
   syncStatus: string;
   syncError: string | null;
@@ -264,6 +293,8 @@ export class DocHubClient {
           tags: input.tags,
           slotKey: input.slotKey ?? 'default',
           blocks: input.blocks,
+          ...(input.fields ? { fields: input.fields } : {}),
+          ...(input.databaseSchema ? { databaseSchema: input.databaseSchema } : {}),
         }),
       });
     },
