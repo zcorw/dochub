@@ -13,17 +13,8 @@ export interface SeedResult {
 
 export async function seedDefaultProject(db: DocHubDb): Promise<SeedResult> {
   const projectKey = 'rokid-demo-notes';
-  const existing = await db
-    .select()
-    .from(projects)
-    .where(eq(projects.projectKey, projectKey))
-    .limit(1);
-
-  if (existing.length > 0) {
-    return { projectKey, created: false };
-  }
-
   const generatedSecret = `dhs_${generateOpaqueToken(24)}`;
+
   const [inserted] = await db
     .insert(projects)
     .values({
@@ -32,18 +23,32 @@ export async function seedDefaultProject(db: DocHubDb): Promise<SeedResult> {
       secretHash: sha256Hex(generatedSecret),
       settings: { allowLocalFallback: true },
     })
+    .onConflictDoNothing({ target: projects.projectKey })
     .returning();
 
-  if (inserted) {
-    await db.insert(slotDefs).values({
-      projectId: inserted.id,
-      slotKey: 'default',
-      displayName: '默认图文笔记',
-      defaultStrategy: 'daily_subpage',
-    });
+  const projectId =
+    inserted?.id ??
+    (
+      await db
+        .select({ id: projects.id })
+        .from(projects)
+        .where(eq(projects.projectKey, projectKey))
+        .limit(1)
+    )[0]?.id;
+
+  if (projectId) {
+    await db
+      .insert(slotDefs)
+      .values({
+        projectId,
+        slotKey: 'default',
+        displayName: '默认图文笔记',
+        defaultStrategy: 'daily_subpage',
+      })
+      .onConflictDoNothing({ target: [slotDefs.projectId, slotDefs.slotKey] });
   }
 
-  return { projectKey, created: true, generatedSecret };
+  return inserted ? { projectKey, created: true, generatedSecret } : { projectKey, created: false };
 }
 
 const isDirectExecution =
