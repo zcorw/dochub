@@ -10,11 +10,11 @@
     "apps/*"
   ],
   "scripts": {
-    "build": "npm run build -w @dochub/canonical-ast && npm run build -w @dochub/sdk && npm run build -w @dochub/server && npm run build -w @dochub/portal",
-    "typecheck": "npm run build -w @dochub/canonical-ast && npm run typecheck -w @dochub/canonical-ast && npm run typecheck -w @dochub/sdk && npm run typecheck -w @dochub/server && npm run typecheck -w @dochub/portal",
+    "build": "npm run build -w @dochub/canonical-ast && npm run build -w @zcorw/dochub-sdk && npm run build -w @dochub/server && npm run build -w @dochub/portal",
+    "typecheck": "npm run build -w @dochub/canonical-ast && npm run typecheck -w @dochub/canonical-ast && npm run typecheck -w @zcorw/dochub-sdk && npm run typecheck -w @dochub/server && npm run typecheck -w @dochub/portal",
     "lint": "biome check packages apps",
     "lint:fix": "biome check --write packages apps",
-    "test": "npm run test -w @dochub/canonical-ast && npm run test -w @dochub/sdk && npm run test -w @dochub/server"
+    "test": "npm run test -w @dochub/canonical-ast && npm run test -w @zcorw/dochub-sdk && npm run test -w @dochub/server"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",

@@ -20,7 +20,7 @@ dochub/
 │   └── portal/           # Next.js PC 端中台工作台 (Pocket ID 登录 / 短码绑定 / 设备管理)
 ├── packages/
 │   ├── canonical-ast/    # 标准化图文块 Schema、校验器与转换工具
-│   └── sdk/              # @dochub/sdk (JavaScript ESM/CJS + TypeScript .d.ts)
+│   └── sdk/              # @zcorw/dochub-sdk (JavaScript ESM/CJS + TypeScript .d.ts)
 ├── deploy/               # 宿主机 Nginx 反代配置模板与 VPS 部署辅助脚本
 ├── docs/                 # 架构设计文档与技术规格
 ├── docker-compose.yml    # 4 容器核心部署编排

@@ -8,7 +8,7 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-describe('@dochub/sdk', () => {
+describe('@zcorw/dochub-sdk', () => {
   it('completes pairing.waitForConfirmation, stores tokens, and calls onTokensUpdated', async () => {
     const onTokensUpdated = vi.fn();
     const mockFetch = vi

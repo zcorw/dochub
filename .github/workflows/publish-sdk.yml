@@ -1,0 +1,83 @@
+name: Publish SDK to npm
+
+on:
+  push:
+    tags:
+      - "sdk-v*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run full build, verification and npm pack/publish --dry-run without publishing"
+        required: false
+        default: false
+        type: boolean
+      dist_tag:
+        description: "npm dist-tag (e.g. latest, next)"
+        required: false
+        default: "latest"
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    name: Build, Verify & Publish @zcorw/dochub-sdk
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22 with npm registry
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: "https://registry.npmjs.org"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint, typecheck, test & build SDK
+        run: |
+          npm run lint
+          npm run typecheck -w @zcorw/dochub-sdk
+          npm run test -w @zcorw/dochub-sdk
+          npm run build -w @zcorw/dochub-sdk
+
+      - name: Smoke-test ESM & CJS dist artifacts
+        run: |
+          node --input-type=module -e "import { DocHubClient, DocHubError } from './packages/sdk/dist/index.mjs'; if (typeof DocHubClient !== 'function' || typeof DocHubError !== 'function') process.exit(1); console.log('ESM OK');"
+          node -e "const { DocHubClient, DocHubError } = require('./packages/sdk/dist/index.cjs'); if (typeof DocHubClient !== 'function' || typeof DocHubError !== 'function') process.exit(1); console.log('CJS OK');"
+          test -f packages/sdk/dist/index.d.ts
+          test -f packages/sdk/dist/index.d.cts
+
+      - name: Verify tag matches package.json version (when triggered by tag)
+        if: startsWith(github.ref, 'refs/tags/sdk-v')
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#sdk-v}"
+          PKG_VERSION="$(node -p "require('./packages/sdk/package.json').version")"
+          echo "tag_version=${TAG_VERSION} pkg_version=${PKG_VERSION}"
+          if [ "${TAG_VERSION}" != "${PKG_VERSION}" ]; then
+            echo "::error::Git tag (${GITHUB_REF_NAME}) does not match packages/sdk/package.json version (${PKG_VERSION})"
+            exit 1
+          fi
+
+      - name: Inspect npm tarball contents (dry-run)
+        run: npm pack --dry-run -w @zcorw/dochub-sdk
+
+      - name: Publish to npmjs.org (dry-run)
+        if: github.event_name == 'workflow_dispatch' && inputs.dry_run == true
+        run: npm publish -w @zcorw/dochub-sdk --access public --dry-run --tag "${{ inputs.dist_tag || 'latest' }}"
+
+      - name: Publish to npmjs.org
+        if: "!(github.event_name == 'workflow_dispatch' && inputs.dry_run == true)"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "${NODE_AUTH_TOKEN}" ]; then
+            echo "::error::Missing NPM_TOKEN repository secret. Create an npm Granular Access Token with Read/Write access to @zcorw/dochub-sdk and add it as NPM_TOKEN."
+            exit 1
+          fi
+          npm publish -w @zcorw/dochub-sdk --access public --provenance --tag "${{ inputs.dist_tag || 'latest' }}"

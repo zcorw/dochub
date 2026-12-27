@@ -12,7 +12,7 @@
 - **PC 端工作台 (`apps/portal`)**：Next.js（App Router、`output: "standalone"`）、React、TypeScript、Tailwind CSS。
   - 登录认证复用宿主机已有的 **Pocket ID**（OIDC Authorization Code + PKCE）。
 - **共享包 (`packages/canonical-ast`)**：Zod Schema、Canonical Note Blocks 定义与校验、Notion Block 转换逻辑。
-- **客户端 SDK (`packages/sdk`)**：`@dochub/sdk`，使用 `tsup` 编译输出 **ESM (`.mjs`) + CJS (`.cjs`) + TypeScript 声明文件 (`.d.ts`)**，基于标准 `fetch`，无重依赖。
+- **客户端 SDK (`packages/sdk`)**：`@zcorw/dochub-sdk`，使用 `tsup` 编译输出 **ESM (`.mjs`) + CJS (`.cjs`) + TypeScript 声明文件 (`.d.ts`)**，基于标准 `fetch`，无重依赖，支持通过 `.github/workflows/publish-sdk.yml` 发布至 npmjs.org。
 
 ---
 
@@ -108,7 +108,7 @@ gh run view <run-id> --json status,conclusion,jobs,url
 ## 5. 项目专属架构红线
 
 1. **短码配对安全隔离**：`short_code`（展示给用户在 PC 端输入，6~8 位 Crockford Base32，存 Redis 10 分钟 TTL）与 `poll_token`（32 字节高熵密钥，仅眼镜端内存轮询使用）必须严格分离，单次核销并限制尝试频次。
-2. **源无关数据模型**：所有图文记录必须以标准 Canonical Note Blocks 结构落盘在 `note_entries`，禁止让 REST API 或 `@dochub/sdk` 暴露 Notion 私有 Block 结构，确保未来平滑切换到本地自建文档服务。
+2. **源无关数据模型**：所有图文记录必须以标准 Canonical Note Blocks 结构落盘在 `note_entries`，禁止让 REST API 或 `@zcorw/dochub-sdk` 暴露 Notion 私有 Block 结构，确保未来平滑切换到本地自建文档服务。
 3. **凭据与租户隔离**：用户级 Notion OAuth `access_token` 必须经 AES-256-GCM 加密存储且永不下发给端侧；所有用户私有表必须保留 `owner_user_id` 并落实 PostgreSQL RLS 行级隔离。
 4. **存储抽象**：所有媒体写入必须经由 `StorageAdapter` 接口（早期实现 `LocalDiskStorage`，写 `./data/uploads`），严禁在业务路由中硬编码本地路径或 S3 SDK。
 5. **写入幂等与异步解耦**：`POST /v1/entries` 必须校验 `Idempotency-Key` 并先落库写入 Outbox，禁止在 HTTP 请求线程中同步阻塞等待 Notion API。

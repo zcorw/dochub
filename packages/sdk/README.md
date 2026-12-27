@@ -1,14 +1,20 @@
-# `@dochub/sdk`
+# `@zcorw/dochub-sdk`
 
 轻量级、零运行时依赖的 DocHub JavaScript SDK，附带完整 TypeScript `.d.ts` 类型定义（ESM + CJS 双产物），基于标准 `fetch` 与 `FormData`。
+
+## 安装
+
+```bash
+npm install @zcorw/dochub-sdk
+```
 
 ## 快速使用
 
 ```js
-import { DocHubClient, DocHubError } from '@dochub/sdk';
+import { DocHubClient, DocHubError } from '@zcorw/dochub-sdk';
 
 const hub = new DocHubClient({
-  baseUrl: 'https://api.yourdomain.com',
+  baseUrl: 'https://dochub.yourdomain.com',
   projectKey: 'rokid-demo-notes',
   onTokensUpdated: (tokens) => {
     // 持久化 accessToken / refreshToken
