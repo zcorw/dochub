@@ -53,6 +53,8 @@ services:
       RUN_MODE: ${RUN_MODE:-all}
       STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
       LOCAL_UPLOAD_DIR: /app/uploads
+      DATABASE_URL: postgresql://${POSTGRES_USER:-dochub}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-dochub}
+      REDIS_URL: redis://redis:6379
       APP_VERSION: ${IMAGE_TAG:-latest}
     ports:
       - "127.0.0.1:${API_HOST_PORT:-4100}:4000"
